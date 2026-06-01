@@ -1,0 +1,129 @@
+
+#Pré-requisitos
+#Instalar os módulos:
+
+Install-Module PnP.PowerShell -Scope CurrentUser
+Install-Module Microsoft.Graph -Scope CurrentUser
+
+Connect-PnPOnline `
+    -Url "https://SEUTENANT-admin.sharepoint.com" `
+    -Interactive
+
+Connect-MgGraph `
+    -Scopes User.Read.All,Directory.Read.All
+
+$Resultado = @()
+
+# Obtém todos os sites
+$Sites = Get-PnPTenantSite
+
+foreach ($Site in $Sites)
+{
+    Write-Host "Processando: $($Site.Url)" -ForegroundColor Cyan
+
+    try
+    {
+        Connect-PnPOnline `
+            -Url $Site.Url `
+            -Interactive
+
+        $Usuarios = Get-PnPUser
+
+        foreach ($Usuario in $Usuarios)
+        {
+            if ([string]::IsNullOrEmpty($Usuario.Email))
+            {
+                continue
+            }
+
+            try
+            {
+                $AADUser = Get-MgUser `
+                    -UserId $Usuario.Email `
+                    -ErrorAction Stop
+
+                $Status = if ($AADUser.AccountEnabled)
+                {
+                    "Ativo"
+                }
+                else
+                {
+                    "Desativado"
+                }
+
+                $TipoConta = if ($AADUser.UserType)
+                {
+                    $AADUser.UserType
+                }
+                else
+                {
+                    "Membro"
+                }
+            }
+            catch
+            {
+                $Status = "Não Encontrado"
+                $TipoConta = "Desconhecido"
+            }
+
+            $Resultado += [PSCustomObject]@{
+                Site         = $Site.Url
+                Nome         = $Usuario.Title
+                Email        = $Usuario.Email
+                TipoConta    = $TipoConta
+                StatusConta  = $Status
+            }
+        }
+    }
+    catch
+    {
+        Write-Warning "Erro ao processar $($Site.Url)"
+    }
+}
+
+#Exportar o relatorio
+
+$Resultado |
+Export-Csv `
+    -Path ".\AuditoriaSharePoint.csv" `
+    -NoTypeInformation `
+    -Encoding UTF8
+
+#Para Validar varios sites 
+
+$sites = @(
+    "https://empresa.sharepoint.com/sites/RH",
+    "https://empresa.sharepoint.com/sites/Financeiro",
+    "https://empresa.sharepoint.com/sites/TI"
+)
+
+foreach($site in $sites){
+
+    Write-Host "Processando $site"
+
+    Connect-PnPOnline -Url $site -Interactive
+
+    $usuarios = Get-PnPUser
+
+    foreach($usuario in $usuarios){
+
+        try{
+            $aadUser = Get-MgUser -UserId $usuario.Email
+
+            [PSCustomObject]@{
+                Site             = $site
+                Nome             = $usuario.Title
+                Email            = $usuario.Email
+                ContaHabilitada  = $aadUser.AccountEnabled
+            }
+        }
+        catch{
+            [PSCustomObject]@{
+                Site             = $site
+                Nome             = $usuario.Title
+                Email            = $usuario.Email
+                ContaHabilitada  = "Não encontrado"
+            }
+        }
+    }
+} | Export-Csv ".\UsuariosSharePoint.csv" -NoTypeInformation -Encoding UTF8
